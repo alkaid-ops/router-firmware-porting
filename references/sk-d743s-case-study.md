@@ -30,20 +30,18 @@
    - 备份目录更新：旧镜像保存为 `sk-d743s-6mtd-prewebupgrade.uImage`；当前 `sk-d743s-6mtd.uImage`、`sk-d743s-6mtd-sysupgrade.bin` 为新版；e-waste 工具期望哈希/尺寸同步更新。
    - 日志：`port-sk-d743s/logs/flash/19*`（构建/手动内核写入/串口）、`20*`（Web 预检/上传/测试/触发/串口）、`21*`（重启后验证）。
 
-8. **FXS FSK Caller ID 时间下发（2026-12-26，逻辑/PCM 验证完成，话机实机待白天确认）**：
-   - 需求：通过 SK-D743S FXS 口向飞利浦 HCD1888(31)TSD 话机下发时间。同系列手册确认：FSK 制式来电自动纠正月、日、时、分（年份不变）。
-   - 时序结论：中国 FSK Type-1 在第一声 1 s 振铃后的静默间隔发送（tB 0.5–1.5 s，数据结束距第二声铃 ≥200 ms）。最初在 on-hook 独立发送/振铃前发送均无法唤醒话机，用户确认话机时间未变；改为在第一声振铃后发送。
-   - 实现：`en75xx_voice.h` 增加 `EN75XX_VOICE_CAP_CID`、`struct en75xx_voice_cid`、`EN75XX_VOICE_SEND_CID`；`sk-fxs` 用 Si3218x FSK 块发送 Bell 202（1200/2200 Hz、1200 baud）原始位流：300 bit 交替信道占用信号 + 180 bit mark + MDMF（0x01 时间 MMDDHHMM、0x02 号码、0x07 姓名）+ 50 ms mark，经 `FSKDAT` FIFO/`IRQEN1` bit6 轮询；`chan_en75xx` 在第一次振铃开始后 1.6 s 的静默间隙（`ring_gen` 防串话、off-hook 中止）发送当前本地时间与主叫号码/姓名，CLI `en75xx cid` 仅作 on-hook 波形调试。
-   - 验证：PCM RX 录波解码确认 300 个交替位、180 个 mark 位、MDMF 字节 `80 19 01 08 "12260201" 02 04 "2001" 07 07 "SKD743S" 26`（全部字节模 256 和为 0，标准 Bell 202/MDMF）；`make -j28 world` 通过，提交 `6aa203f` 推送 `sk-d743s-port`。
-   - 镜像/文档：新槽镜像 12,702,500 B SHA-256 `c781252fb1cc9a16403a1cad429d2f88c42228dcb16677a36f19928f972e5f93`；填充 `0xc20000` SHA-256 `cd2b124683be55582dd52b7ca58145d0abb160d3ccb37be960c5e17bbe7de3cb`；sysupgrade 22,886,681 B SHA-256 `eab4ed13424bfae502201164390e96dbabcd746c92cdef6a4aff83622ef4c5bd`；e-waste 提交 `8299d57` 同步哈希并注明当前构建逻辑已验证、待白天实机刷写/通话确认。
-   - 约束：用户要求深夜禁止拨打电话，后续仅做无铃逻辑/编译验证；设备已热更新最终 `sk-fxs.ko`/`chan_en75xx.so`，未发起呼叫/振铃。话机自动校时结果需在白天用一次真实来电验证。
-
+8. **FXS FSK Caller ID 时间下发（2026-12-26，多标准实现 + 逻辑/PCM 验证完成，话机实机待白天确认）**：
+   - 需求：通过 SK-D743S FXS 口向飞利浦 HCD1888(31)TSD 话机下发时间。同系列手册确认：FSK 制式来电自动纠正月、日、时、分（年份不变）；同时按用户要求支持主要 FSK 来电显示标准。
+   - 实现：UAPI 增加 `EN75XX_VOICE_CAP_CID`/`SEND_CID`/`EN75XX_VOICE_LINEFEED_REVERSE_STANDBY`，CID 结构含 Bell 202 或 V.23、MDMF/SDMF、seizure/mark/tail 位数、linefeed 与 `IGNORE_HOOK`；`sk-fxs` 支持 Bell 202（1200/2200 Hz，stock Si3218x 预设）与 V.23（1300/2100 Hz，Si3219x ETSI 预设）原始位流及 MDMF/SDMF 校验和；`chan_en75xx` 支持 `cid_standard` 预设：`bellcore`（默认，首声 1 s 振铃后 +600 ms）、`etsi`（V.23 铃间）、`etsi_dtas`（振铃前 DT-AS）、`etsi_lrdtas`（反极+DT-AS）、`etsi_rpas`（铃脉冲提示）、`bt`（BT SIN 227）和 `custom`，并可在 `en75xx.conf` 覆盖时序/位数/格式/调制；`en75xx.conf.sample` 已列全选项。
+   - 逻辑验证：PCM RX 录波解码确认 Bell 202 MDMF 的 300 交替位 + 180 mark 位 + `80 19 01 08 "12260201" 02 04 "2001" 07 07 "SKD743S" 26`（模 256 和为 0）；V.23 空口录波 575 ms、载波 1300/2100 Hz；SDMF 录波 595 ms；预振铃 DT-AS/反极/RP-AS 时序未在深夜做物理拨测（遵循禁止呼叫要求）。
+   - 构建/提交：提交 `33ecce5`（`sanechips: support multi-standard SK-D743S FSK Caller ID`）推送 `sk-d743s-port`；新槽镜像 12,706,628 B SHA-256 `f792a0990d5734f7ae33ddb2484633375a6a3290e6f358fdda32e12a8156366c`，填充 `0xc20000` SHA-256 `63acabae273278960507b09d605f577633a7193a9a17772633d75c594f9177f9`，sysupgrade 22,886,681 B SHA-256 `f4ab7cc1d433812a134415c0ef6e9d3429a32036979dd762607bf88756c724ae`；e-waste `dab9962` + `e83c3ef`。
+   - 设备已热更新最终模块（无呼叫/振铃），完整新镜像待白天刷写；话机自动校时待白天真实来电确认。
 
 ## 当前状态
 
-- 设备运行 6-MTD OpenWrt：`LAYOUT_OK`，6 分区，`BootImageNum=0x00000000`，overlay 139.9M，Asterisk/chan_en75xx 正常，PBX 2001 Registered，FXS Si3218x idle/0 errors（设备已热更新最终 sk-fxs/chan_en75xx；完整 6aa203f 镜像待刷写），SSH root（空口令）`<OpenWrt_IP>`。
+- 设备运行 6-MTD OpenWrt：`LAYOUT_OK`，6 分区，`BootImageNum=0x00000000`，overlay 139.9M，Asterisk/chan_en75xx 正常，PBX 2001 Registered，FXS Si3218x idle/0 errors（设备已热更新最终 sk-fxs/chan_en75xx；完整 33ecce5 镜像待刷写），SSH root（空口令）`<OpenWrt_IP>`。
 - Web/LuCI 升级已启用并实测；单 `kernel` 布局无 A/B/bootcount 回退，升级需稳定供电。
-- 固件分支 `sk-d743s-port` HEAD `6aa203f` 已推送；e-waste HEAD `8299d57` 已推送。
+- 固件分支 `sk-d743s-port` HEAD `33ecce5` 已推送；e-waste HEAD `e83c3ef` 已推送。
 - 本地私有记录（不随公开仓库分发）：`port-sk-d743s/PORT-PLAN.md`（阶段 1–6）、`STOCK-TO-CUSTOM-UPGRADE.md`（路线 A 研究与实机结果）、`sk-d743s-backup/` 全量原厂备份与镜像/blobs。
 
 ## 本次对话中解决的问题与教训
@@ -57,5 +55,5 @@
 - 教程要拆成一键“前置条件 + 一条命令”和单独的手动流程；用户要求最终必须由用户亲手确认 LED 状态，再写入 DTS/gpio-leds。
 - 顺序原则：先 U-Boot TFTP RAM 启动验证 → 写非活动备用槽并切换测试（原厂活动槽保持可回退）→ 通过后才合并分区/擦尾部分区。SK-D743S 实际也是先 TFTP RAM 验证、再写槽0保留原厂槽1，最后才 7-MTD→6-MTD 合并；skill 的第 4 节已按此顺序固化。
 - 自动化测试前置权限：测试环境的智能插座控制命令（如本地的 `$PLUG_CMD off|on|status|toggle`）用于冷启动/重启测试；实体映射与 token/凭据只保存在本地私有配置，不写入仓库或公开文档；使用固定 `off` → 5–10 秒 → `on` 流程，禁止在 NAND 擦写/`saveenv`/sysupgrade 中切断电源。skill 第 0 节已加入该前置权限。
-- 中国/飞利浦 FSK 来电显示与自动校时必须按“第一声振铃后”时序发送；仅 on-hook FSK 或振铃前发送可能被话机忽略，且 FSK 发送需与 ring cadence 互斥/延后，数据结束距第二声铃至少 200 ms。
+- FSK 来电显示要按终端/地区标准选择：Bell 202（Bellcore/中国）通常首声铃后发送，V.23（ETSI/BT）可铃间或振铃前配合 DT-AS/反极/RP-AS；预振铃阶段话机可能施加直流负载（如 BT wetting pulse），不能仅凭瞬时 hook 误判摘机或中止 FSK。
 - 一键工具验证状态：原厂→6-MTD 的手动路线 A 已于 2026-12-24 实机验证；但自动化脚本 `flash-sk-d743s.py` 尚未从原厂状态端到端运行一遍（设备当前已运行 OpenWrt）。按 skill 第 9 节交付门禁，发布/宣称“一键原厂直升级已验证”前必须补做真实原厂→自定义→恢复原厂的端到端验证并留日志。
