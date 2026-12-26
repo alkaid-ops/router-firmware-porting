@@ -30,18 +30,18 @@
    - 备份目录更新：旧镜像保存为 `sk-d743s-6mtd-prewebupgrade.uImage`；当前 `sk-d743s-6mtd.uImage`、`sk-d743s-6mtd-sysupgrade.bin` 为新版；e-waste 工具期望哈希/尺寸同步更新。
    - 日志：`port-sk-d743s/logs/flash/19*`（构建/手动内核写入/串口）、`20*`（Web 预检/上传/测试/触发/串口）、`21*`（重启后验证）。
 
-8. **FXS FSK Caller ID 时间下发（2026-12-26，多标准实现 + 逻辑/PCM 验证完成，话机实机待白天确认）**：
+8. **FXS FSK Caller ID 时间下发（2026-12-26，多标准实现完成，话机实机自动校时验证通过）**：
    - 需求：通过 SK-D743S FXS 口向飞利浦 HCD1888(31)TSD 话机下发时间。同系列手册确认：FSK 制式来电自动纠正月、日、时、分（年份不变）；同时按用户要求支持主要 FSK 来电显示标准。
    - 实现：UAPI 增加 `EN75XX_VOICE_CAP_CID`/`SEND_CID`/`EN75XX_VOICE_LINEFEED_REVERSE_STANDBY`，CID 结构含 Bell 202 或 V.23、MDMF/SDMF、seizure/mark/tail 位数、linefeed 与 `IGNORE_HOOK`；`sk-fxs` 支持 Bell 202（1200/2200 Hz，stock Si3218x 预设）与 V.23（1300/2100 Hz，Si3219x ETSI 预设）原始位流及 MDMF/SDMF 校验和；`chan_en75xx` 支持 `cid_standard` 预设：`bellcore`（默认，首声 1 s 振铃后 +600 ms）、`etsi`（V.23 铃间）、`etsi_dtas`（振铃前 DT-AS）、`etsi_lrdtas`（反极+DT-AS）、`etsi_rpas`（铃脉冲提示）、`bt`（BT SIN 227）和 `custom`，并可在 `en75xx.conf` 覆盖时序/位数/格式/调制；`en75xx.conf.sample` 已列全选项。
    - 逻辑验证：PCM RX 录波解码确认 Bell 202 MDMF 的 300 交替位 + 180 mark 位 + `80 19 01 08 "12260201" 02 04 "2001" 07 07 "SKD743S" 26`（模 256 和为 0）；V.23 空口录波 575 ms、载波 1300/2100 Hz；SDMF 录波 595 ms；预振铃 DT-AS/反极/RP-AS 时序未在深夜做物理拨测（遵循禁止呼叫要求）。
    - 构建/提交：提交 `33ecce5`（`sanechips: support multi-standard SK-D743S FSK Caller ID`）推送 `sk-d743s-port`；新槽镜像 12,706,628 B SHA-256 `f792a0990d5734f7ae33ddb2484633375a6a3290e6f358fdda32e12a8156366c`，填充 `0xc20000` SHA-256 `63acabae273278960507b09d605f577633a7193a9a17772633d75c594f9177f9`，sysupgrade 22,886,681 B SHA-256 `f4ab7cc1d433812a134415c0ef6e9d3429a32036979dd762607bf88756c724ae`；e-waste `dab9962` + `e83c3ef`。
-   - 设备已热更新最终模块（无呼叫/振铃），完整新镜像待白天刷写；话机自动校时待白天真实来电确认。
+   - **实机验证（2026-12-26 白天）**：先用热更新模块在 12:41 发起真实来电（默认 `bellcore`：首声 1 s 铃后 +600 ms 发 MDMF），飞利浦 HCD1888(31)TSD 时间自动纠正成功；随后经 SSH `/sbin/sysupgrade /tmp/firmware.bin` 刷入完整 `33ecce5` 镜像（`sysupgrade --test` 通过，串口 `SK-D743S: writing single kernel partition (12706628 bytes)`、`kernel written and verified; BootImageNum=0; rebooting`；重启后 `LAYOUT_OK`、6 MTD、overlay/Asterisk 配置哈希/PBX 2001/FXS 保持，`/rom` 与运行模块哈希一致），12:45 再发起真实来电，用户确认话机时间更新为 12:45。默认 `bellcore` 实机通过；其余 V.23/ETSI/BT/RP-AS/DT-AS/SDMF 预设仅完成 PCM 逻辑验证，尚未逐项实机话机验证；e-waste 文档 `866c464` 已记录。
 
 ## 当前状态
 
-- 设备运行 6-MTD OpenWrt：`LAYOUT_OK`，6 分区，`BootImageNum=0x00000000`，overlay 139.9M，Asterisk/chan_en75xx 正常，PBX 2001 Registered，FXS Si3218x idle/0 errors（设备已热更新最终 sk-fxs/chan_en75xx；完整 33ecce5 镜像待刷写），SSH root（空口令）`<OpenWrt_IP>`。
+- 设备运行 6-MTD OpenWrt：`LAYOUT_OK`，6 分区，`BootImageNum=0x00000000`，overlay 139.9M，Asterisk/chan_en75xx 正常，PBX 2001 Registered，FXS Si3218x idle/0 errors（完整 `33ecce5` 镜像已刷入，`/rom` 与运行模块哈希一致），SSH root（空口令）`<OpenWrt_IP>`。
 - Web/LuCI 升级已启用并实测；单 `kernel` 布局无 A/B/bootcount 回退，升级需稳定供电。
-- 固件分支 `sk-d743s-port` HEAD `33ecce5` 已推送；e-waste HEAD `e83c3ef` 已推送。
+- 固件分支 `sk-d743s-port` HEAD `33ecce5` 已推送；e-waste HEAD `866c464` 已推送。
 - 本地私有记录（不随公开仓库分发）：`port-sk-d743s/PORT-PLAN.md`（阶段 1–6）、`STOCK-TO-CUSTOM-UPGRADE.md`（路线 A 研究与实机结果）、`sk-d743s-backup/` 全量原厂备份与镜像/blobs。
 
 ## 本次对话中解决的问题与教训
